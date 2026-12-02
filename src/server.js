@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import testRouter from './routes/test.js';
+import trailersRouter from './routes/trailers.js';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -15,6 +16,7 @@ app.use(
 );
 
 app.use('/test', testRouter);
+app.use('/webhooks/trailers', trailersRouter);
 
 // 404
 app.use((req, res) => {
