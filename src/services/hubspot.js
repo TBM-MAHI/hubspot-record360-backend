@@ -47,3 +47,23 @@ export async function getAssociatedContactIds(objectTypeId, objectId) {
 export function getContact(contactId, properties = CONTACT_PROPERTIES) {
   return hubspotGet(`/crm/v3/objects/contacts/${contactId}`, { properties: properties.join(',') });
 }
+
+// PATCH contact properties
+export async function updateContact(contactId, properties) {
+  const token = process.env.HUBSPOT_ACCESS_TOKEN;
+  if (!token) throw new Error('HUBSPOT_ACCESS_TOKEN is not set');
+
+  const res = await fetch(`${HUBSPOT_BASE_URL}/crm/v3/objects/contacts/${contactId}`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ properties }),
+  });
+  const body = await res.json().catch(() => null);
+
+  if (!res.ok) {
+    const err = new Error(`HubSpot PATCH contacts/${contactId} failed: ${res.status} ${JSON.stringify(body)}`);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
+}

@@ -1,13 +1,13 @@
 import { Router } from 'express';
-import { getCustomObjectRecord, getAssociatedContactIds, getContact } from '../services/hubspot.js';
-import { createUnit /*, createOneTimeUser */ } from '../services/record360.js';
+import { getCustomObjectRecord, getAssociatedContactIds, getContact, updateContact } from '../services/hubspot.js';
+import { createUnit, createOneTimeUser } from '../services/record360.js';
 
 const router = Router();
 
 const TRAILER_OBJECT_TYPE_ID = '2-63928455';
 
-// TODO: set HERD's Record360 location ID for one-time users (left out of the request while empty)
-const R360_LOCATION_ID = '';
+// Record360 location for one-time users
+const R360_LOCATION_ID = '1000008017';
 
 const emptyToNull = (v) => (v === undefined || v === null || String(v).trim() === '' ? null : String(v).trim());
 
@@ -78,6 +78,16 @@ async function handleAssociatedContactsChange(event) {
   const { objectTypeId, objectId: trailerId } = event;
   console.log(`Trailer ${trailerId} associated_contacts changed to ${event.propertyValue}`);
 
+  // 0. trailer_number -> Record360 reference_number
+  console.log(`Fetching HubSpot trailer record ${objectTypeId}/${trailerId} (trailer_number)`);
+  const trailer = await getCustomObjectRecord(objectTypeId, trailerId, ['trailer_number']);
+  const trailerNumber = emptyToNull(trailer.properties?.trailer_number);
+  console.log(`Trailer ${trailerId} trailer_number: ${trailerNumber}`);
+  if (!trailerNumber) {
+    console.error(`Trailer ${trailerId} has no trailer_number; skipping one-time user creation`);
+    return;
+  }
+
   // 1. Associated contacts of this trailer
   console.log(`Fetching contacts associated with trailer = ${trailerId}`);
   const contactIds = await getAssociatedContactIds(objectTypeId, trailerId);
@@ -93,34 +103,41 @@ async function handleAssociatedContactsChange(event) {
       const contact = await getContact(contactId);
       console.log(`Fetched contact ${contactId} record:`, JSON.stringify(contact, null, 2));
 
-      // 3. Record360 one-time user creation - disabled for the first test (logging contacts only)
-      // const p = contact.properties || {};
-      // const email = emptyToNull(p.email);
-      // const phone = toE164(p.phone || p.mobilephone);
-      // if (!email && !phone) {
-      //   console.error(`Contact ${contactId} has no email or phone; skipping one-time user creation`);
-      //   continue;
-      // }
-      //
-      // const user = {
-      //   first_name: emptyToNull(p.firstname),
-      //   last_name: emptyToNull(p.lastname),
-      //   external_id: contactId,
-      //   transaction_limit: 1,
-      // };
-      // if (email) user.email = email;
-      // if (phone) user.phone_number = phone;
-      // if (R360_LOCATION_ID) user.location_id = R360_LOCATION_ID;
-      //
-      // const payload = { user, notify_user: true, reference_number: String(trailerId) };
-      //
-      // console.log('Creating Record360 one-time user:', JSON.stringify(payload, null, 2));
-      // const result = await createOneTimeUser(payload);
-      // console.log(`Record360 one-time user response (${result.status}):`, JSON.stringify(result.body, null, 2));
-      //
-      // if (!result.ok) {
-      //   console.error(`Record360 one-time user failed for contact ${contactId} (trailer ${trailerId}): ${result.status}`);
-      // }
+      const p = contact.properties || {};
+
+      // Already sent to this contact - don't text them again
+      if (String(p.sms_send_via_api || '').toLowerCase().startsWith('yes')) {
+        console.log(`Contact ${contactId} sms_send_via_api is "${p.sms_send_via_api}"; skipping`);
+        continue;
+      }
+
+      const email = emptyToNull(p.email);
+      const phone = toE164(p.phone || p.mobilephone);
+      if (!email && !phone) {
+        console.error(`Contact ${contactId} has no email or phone; skipping one-time user creation`);
+        continue;
+      }
+
+      // 3. Create the Record360 one-time user (R360 sends the SMS/email)
+      const user = { location_id: R360_LOCATION_ID, transaction_limit: 1 };
+      if (email) user.email = email;
+      if (phone) user.phone_number = phone;
+
+      const payload = { user, reference_number: trailerNumber, notify_user: true };
+
+      console.log('Creating Record360 one-time user:', JSON.stringify(payload, null, 2));
+      const result = await createOneTimeUser(payload);
+      console.log(`Record360 one-time user response (${result.status}):`, JSON.stringify(result.body, null, 2));
+
+      if (!result.ok) {
+        console.error(`Record360 one-time user failed for contact ${contactId} (trailer ${trailerId}): ${result.status}`);
+        continue;
+      }
+
+      // 4. Mark the contact as sent
+      const smsStatus = `Yes - sent at ${new Date().toISOString()}`;
+      await updateContact(contactId, { sms_send_via_api: smsStatus });
+      console.log(`Contact ${contactId} sms_send_via_api set to "${smsStatus}"`);
     } catch (err) {
       console.error(`Failed to process contact ${contactId} for trailer ${trailerId}:`, err.message);
     }
