@@ -10,7 +10,7 @@ export const TRAILER_PROPERTIES = [
   'trailer_type',
 ];
 
-export const CONTACT_PROPERTIES = ['email', 'phone', 'mobilephone', 'firstname', 'lastname'];
+export const CONTACT_PROPERTIES = ['email', 'phone', 'mobilephone', 'firstname', 'lastname', 'sms_send_via_api'];
 
 async function hubspotGet(path, query = {}) {
   const token = process.env.HUBSPOT_ACCESS_TOKEN;

@@ -79,7 +79,7 @@ async function handleAssociatedContactsChange(event) {
   console.log(`Trailer ${trailerId} associated_contacts changed to ${event.propertyValue}`);
 
   // 1. Associated contacts of this trailer
-  console.log(`Fetching contacts associated with trailer ${trailerId}`);
+  console.log(`Fetching contacts associated with trailer = ${trailerId}`);
   const contactIds = await getAssociatedContactIds(objectTypeId, trailerId);
   console.log(`Associated contact IDs for trailer ${trailerId}:`, contactIds);
   if (contactIds.length === 0) {
@@ -90,7 +90,6 @@ async function handleAssociatedContactsChange(event) {
   // 2. Fetch and log each contact
   for (const contactId of contactIds) {
     try {
-      console.log(`Fetching HubSpot contact ${contactId}`);
       const contact = await getContact(contactId);
       console.log(`Fetched contact ${contactId} record:`, JSON.stringify(contact, null, 2));
 
