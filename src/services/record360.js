@@ -21,3 +21,22 @@ export async function createUnit(unit) {
   const body = await res.json().catch(() => null);
   return { ok: res.ok, status: res.status, body };
 }
+
+// POST /api/users/one_time_user (legacy API, token auth)
+// Creates (or updates) a user that can create one inspection; R360 texts/emails the launch link.
+export async function createOneTimeUser(payload) {
+  const token = process.env.RECORD_360_TOKEN;
+  if (!token) throw new Error('RECORD_360_TOKEN is not set');
+
+  const res = await fetch('https://api.record360.com/api/users/one_time_user', {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json; version=1',
+      'Content-Type': 'application/json',
+      Authorization: `Token ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, body };
+}

@@ -1,10 +1,13 @@
 import { Router } from 'express';
-import { getCustomObjectRecord } from '../services/hubspot.js';
-import { createUnit } from '../services/record360.js';
+import { getCustomObjectRecord, getAssociatedContactIds, getContact } from '../services/hubspot.js';
+import { createUnit /*, createOneTimeUser */ } from '../services/record360.js';
 
 const router = Router();
 
 const TRAILER_OBJECT_TYPE_ID = '2-63928455';
+
+// TODO: set HERD's Record360 location ID for one-time users (left out of the request while empty)
+const R360_LOCATION_ID = '';
 
 const emptyToNull = (v) => (v === undefined || v === null || String(v).trim() === '' ? null : String(v).trim());
 
@@ -17,7 +20,7 @@ function toYear(v) {
 export function mapTrailerToUnit(p) {
   const vin = emptyToNull(p.vin);
   const make = emptyToNull(p.make);
-  const model = emptyToNull(p.model);
+  const model = emptyToNull(p.trailer_model);
   const year = toYear(p.year);
   const serial = emptyToNull(p.reefer_serial_number);
   const category = emptyToNull(p.trailer_type);
@@ -59,6 +62,87 @@ async function handleTrailerCreated(event) {
   }
 }
 
+// Normalise a phone number to E.164; assumes US/Canada when no country code is given
+function toE164(raw) {
+  const v = emptyToNull(raw);
+  if (!v) return null;
+  const digits = v.replace(/\D/g, '');
+  if (v.startsWith('+')) return `+${digits}`;
+  if (digits.length === 10) return `+1${digits}`;
+  if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
+  return `+${digits}`;
+}
+
+async function handleAssociatedContactsChange(event) {
+  // objectId in the webhook payload is the Trailer record ID
+  const { objectTypeId, objectId: trailerId } = event;
+  console.log(`Trailer ${trailerId} associated_contacts changed to ${event.propertyValue}`);
+
+  // 1. Associated contacts of this trailer
+  console.log(`Fetching contacts associated with trailer ${trailerId}`);
+  const contactIds = await getAssociatedContactIds(objectTypeId, trailerId);
+  console.log(`Associated contact IDs for trailer ${trailerId}:`, contactIds);
+  if (contactIds.length === 0) {
+    console.log(`Trailer ${trailerId} has no associated contacts; nothing to do`);
+    return;
+  }
+
+  // 2. Fetch and log each contact
+  for (const contactId of contactIds) {
+    try {
+      console.log(`Fetching HubSpot contact ${contactId}`);
+      const contact = await getContact(contactId);
+      console.log(`Fetched contact ${contactId} record:`, JSON.stringify(contact, null, 2));
+
+      // 3. Record360 one-time user creation - disabled for the first test (logging contacts only)
+      // const p = contact.properties || {};
+      // const email = emptyToNull(p.email);
+      // const phone = toE164(p.phone || p.mobilephone);
+      // if (!email && !phone) {
+      //   console.error(`Contact ${contactId} has no email or phone; skipping one-time user creation`);
+      //   continue;
+      // }
+      //
+      // const user = {
+      //   first_name: emptyToNull(p.firstname),
+      //   last_name: emptyToNull(p.lastname),
+      //   external_id: contactId,
+      //   transaction_limit: 1,
+      // };
+      // if (email) user.email = email;
+      // if (phone) user.phone_number = phone;
+      // if (R360_LOCATION_ID) user.location_id = R360_LOCATION_ID;
+      //
+      // const payload = { user, notify_user: true, reference_number: String(trailerId) };
+      //
+      // console.log('Creating Record360 one-time user:', JSON.stringify(payload, null, 2));
+      // const result = await createOneTimeUser(payload);
+      // console.log(`Record360 one-time user response (${result.status}):`, JSON.stringify(result.body, null, 2));
+      //
+      // if (!result.ok) {
+      //   console.error(`Record360 one-time user failed for contact ${contactId} (trailer ${trailerId}): ${result.status}`);
+      // }
+    } catch (err) {
+      console.error(`Failed to process contact ${contactId} for trailer ${trailerId}:`, err.message);
+    }
+  }
+}
+
+// HubSpot can fire object.creation and object.propertyChange in the same second
+// (in one batch or as separate requests). Run jobs one at a time, with a short
+// gap between them, so they never overlap.
+const JOB_GAP_MS = 10;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let queue = Promise.resolve();
+
+function enqueue(label, job) {
+  queue = queue
+    .then(() => job())
+    .catch((err) => console.error(`Failed: ${label}:`, err.message))
+    .then(() => wait(JOB_GAP_MS));
+  return queue;
+}
+
 // POST /webhooks/trailers - HubSpot custom object (Trailer) webhook
 router.post('/', (req, res) => {
   const events = Array.isArray(req.body) ? req.body : [req.body];
@@ -67,12 +151,8 @@ router.post('/', (req, res) => {
   res.status(200).json({ received: true, count: events.length });
 
   for (const event of events) {
-    if (event?.subscriptionType !== 'object.creation') {
-      console.log(`Ignoring event ${event?.eventId}: subscriptionType=${event?.subscriptionType}`);
-      continue;
-    }
-    if (event.objectTypeId !== TRAILER_OBJECT_TYPE_ID) {
-      console.log(`Ignoring event ${event.eventId}: objectTypeId ${event.objectTypeId} is not the Trailer object`);
+    if (event?.objectTypeId !== TRAILER_OBJECT_TYPE_ID) {
+      console.log(`Ignoring event ${event?.eventId}: objectTypeId ${event?.objectTypeId} is not the Trailer object`);
       continue;
     }
     if (!event.objectId) {
@@ -80,9 +160,24 @@ router.post('/', (req, res) => {
       continue;
     }
 
-    handleTrailerCreated(event).catch((err) => {
-      console.error(`Failed to process trailer creation (event ${event.eventId}, object ${event.objectId}):`, err.message);
-    });
+    if (event.subscriptionType === 'object.creation') {
+      enqueue(`trailer creation (event ${event.eventId}, object ${event.objectId})`, () => handleTrailerCreated(event));
+    } else if (event.subscriptionType === 'object.propertyChange') {
+      if (event.propertyName !== 'associated_contacts') {
+        console.log(`Ignoring event ${event.eventId}: propertyName=${event.propertyName}`);
+        continue;
+      }
+      const count = Number.parseInt(event.propertyValue, 10);
+      if (!(count > 0)) {
+        console.log(`Ignoring event ${event.eventId}: associated_contacts=${event.propertyValue}`);
+        continue;
+      }
+      enqueue(`associated_contacts change (event ${event.eventId}, object ${event.objectId})`, () =>
+        handleAssociatedContactsChange(event)
+      );
+    } else {
+      console.log(`Ignoring event ${event.eventId}: subscriptionType=${event.subscriptionType}`);
+    }
   }
 });
 
