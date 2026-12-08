@@ -105,12 +105,6 @@ async function handleAssociatedContactsChange(event) {
 
       const p = contact.properties || {};
 
-      // Already sent to this contact - don't text them again
-      if (String(p.sms_send_via_api || '').toLowerCase().startsWith('yes')) {
-        console.log(`Contact ${contactId} sms_send_via_api is "${p.sms_send_via_api}"; skipping`);
-        continue;
-      }
-
       const email = emptyToNull(p.email);
       const phone = toE164(p.phone || p.mobilephone);
       if (!email && !phone) {
