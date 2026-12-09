@@ -22,6 +22,26 @@ export async function createUnit(unit) {
   return { ok: res.ok, status: res.status, body };
 }
 
+// GET /v3/units/by_reference_number/{reference_number}
+export async function getUnitByReferenceNumber(referenceNumber) {
+  const res = await fetch(`${R360_BASE_URL}/units/by_reference_number/${encodeURIComponent(referenceNumber)}`, {
+    headers: { ...authHeaders(), accept: 'application/json' },
+  });
+  const body = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, body };
+}
+
+// PATCH /v3/units/by_reference_number/{reference_number}
+export async function updateUnitByReferenceNumber(referenceNumber, data) {
+  const res = await fetch(`${R360_BASE_URL}/units/by_reference_number/${encodeURIComponent(referenceNumber)}`, {
+    method: 'PATCH',
+    headers: { ...authHeaders(), accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  const body = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, body };
+}
+
 // ---------------------------------------------------------------------------
 // R360 user endpoints (legacy /api/users/*) use "Authorization: Token <jwt>".
 // Paste a token here for now; if it is empty or rejected (401), a new one is

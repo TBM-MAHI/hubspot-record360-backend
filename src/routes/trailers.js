@@ -1,6 +1,11 @@
 import { Router } from 'express';
 import { getCustomObjectRecord, getAssociatedContactIds, getContact, updateContact } from '../services/hubspot.js';
-import { createUnit, createOneTimeUser } from '../services/record360.js';
+import {
+  createUnit,
+  createOneTimeUser,
+  getUnitByReferenceNumber,
+  updateUnitByReferenceNumber,
+} from '../services/record360.js';
 
 const router = Router();
 
@@ -34,6 +39,7 @@ export function mapTrailerToUnit(p) {
       VIN: vin,
       MAKE: make,
       YEAR: year === null ? null : String(year),
+      Model: model,
       CATEGORY: category,
       'SERIAL NUMBER': serial,
     },
@@ -138,6 +144,48 @@ async function handleAssociatedContactsChange(event) {
   }
 }
 
+async function handleReeferHoursChange(event) {
+  const { objectTypeId, objectId: trailerId } = event;
+  console.log(`Trailer ${trailerId} reefer_hours changed`);
+
+  // 1. Fetch the trailer's reefer_hours and trailer_number from HubSpot
+  console.log(`Fetching HubSpot trailer record ${objectTypeId}/${trailerId} (reefer_hours, trailer_number)`);
+  const trailer = await getCustomObjectRecord(objectTypeId, trailerId, ['reefer_hours', 'trailer_number']);
+  const p = trailer.properties || {};
+  console.log(`Trailer ${trailerId} properties:`, JSON.stringify(p, null, 2));
+
+  const trailerNumber = emptyToNull(p.trailer_number);
+  if (!trailerNumber) {
+    console.error(`Trailer ${trailerId} has no trailer_number; skipping Record360 hours update`);
+    return;
+  }
+  const hours = Number.parseFloat(p.reefer_hours);
+  if (!Number.isFinite(hours)) {
+    console.error(`Trailer ${trailerId} reefer_hours "${p.reefer_hours}" is not a number; skipping Record360 hours update`);
+    return;
+  }
+
+  // 2. Check the unit exists in Record360 (reference_number = trailer_number)
+  console.log(`Looking up Record360 unit by reference_number ${trailerNumber}`);
+  const found = await getUnitByReferenceNumber(trailerNumber);
+  console.log(`Record360 unit lookup response (${found.status}):`, JSON.stringify(found.body, null, 2));
+  if (!found.ok) {
+    console.error(`Record360 unit ${trailerNumber} not found or lookup failed (${found.status}); skipping hours update`);
+    return;
+  }
+
+  // 3. Update hours_decimal on the unit
+  const update = { hours_decimal: hours };
+  console.log(`Updating Record360 unit ${trailerNumber}:`, JSON.stringify(update));
+  const result = await updateUnitByReferenceNumber(trailerNumber, update);
+  console.log(`Record360 unit update response (${result.status}):`, JSON.stringify(result.body, null, 2));
+
+  if (!result.ok) {
+    throw new Error(`Record360 hours update failed for unit ${trailerNumber}: ${result.status}`);
+  }
+  console.log(`Record360 unit ${trailerNumber} hours_decimal updated successfully to ${hours}`);
+}
+
 // HubSpot can fire object.creation and object.propertyChange in the same second
 // (in one batch or as separate requests). Run jobs one at a time, with a short
 // gap between them, so they never overlap.
@@ -173,18 +221,22 @@ router.post('/', (req, res) => {
     if (event.subscriptionType === 'object.creation') {
       enqueue(`trailer creation (event ${event.eventId}, object ${event.objectId})`, () => handleTrailerCreated(event));
     } else if (event.subscriptionType === 'object.propertyChange') {
-      if (event.propertyName !== 'associated_contacts') {
+      if (event.propertyName === 'associated_contacts') {
+        const count = Number.parseInt(event.propertyValue, 10);
+        if (!(count > 0)) {
+          console.log(`Ignoring event ${event.eventId}: associated_contacts=${event.propertyValue}`);
+          continue;
+        }
+        enqueue(`associated_contacts change (event ${event.eventId}, object ${event.objectId})`, () =>
+          handleAssociatedContactsChange(event)
+        );
+      } else if (event.propertyName === 'reefer_hours') {
+        enqueue(`reefer_hours change (event ${event.eventId}, object ${event.objectId})`, () =>
+          handleReeferHoursChange(event)
+        );
+      } else {
         console.log(`Ignoring event ${event.eventId}: propertyName=${event.propertyName}`);
-        continue;
       }
-      const count = Number.parseInt(event.propertyValue, 10);
-      if (!(count > 0)) {
-        console.log(`Ignoring event ${event.eventId}: associated_contacts=${event.propertyValue}`);
-        continue;
-      }
-      enqueue(`associated_contacts change (event ${event.eventId}, object ${event.objectId})`, () =>
-        handleAssociatedContactsChange(event)
-      );
     } else {
       console.log(`Ignoring event ${event.eventId}: subscriptionType=${event.subscriptionType}`);
     }
