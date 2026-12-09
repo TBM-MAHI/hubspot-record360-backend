@@ -82,7 +82,7 @@ function toE164(raw) {
 async function handleAssociatedContactsChange(event) {
   // objectId in the webhook payload is the Trailer record ID
   const { objectTypeId, objectId: trailerId } = event;
-  console.log(`Trailer ${trailerId} associated_contacts changed to ${event.propertyValue}`);
+  console.log(`Trailer ${trailerId} ${event.propertyName} changed to ${event.propertyValue}; sending one-time user SMS to associated contacts`);
 
   // 0. trailer_number -> Record360 reference_number
   console.log(`Fetching HubSpot trailer record ${objectTypeId}/${trailerId} (trailer_number)`);
@@ -228,6 +228,15 @@ router.post('/', (req, res) => {
           continue;
         }
         enqueue(`associated_contacts change (event ${event.eventId}, object ${event.objectId})`, () =>
+          handleAssociatedContactsChange(event)
+        );
+      } else if (event.propertyName === 'resend_sms_link') {
+        if (String(event.propertyValue).toLowerCase() !== 'true') {
+          console.log(`Ignoring event ${event.eventId}: resend_sms_link=${event.propertyValue}`);
+          continue;
+        }
+        // Same flow as a new association: trailer_number -> associated contacts -> one-time user + SMS
+        enqueue(`resend_sms_link (event ${event.eventId}, object ${event.objectId})`, () =>
           handleAssociatedContactsChange(event)
         );
       } else if (event.propertyName === 'reefer_hours') {
