@@ -193,35 +193,41 @@ async function handleReeferHoursChange(event) {
 }
 
 const SEND_TO_WEBHOOK_DELAY_MS = 5_000;
-const QUARTERLY_TRIGGER_DELAY_MS = 5_000;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const QUARTERLY_TRIGGER_DELAY_MS = 60_000;
 
-// send_to_webhook = true (after the 60 s delay):
-// SMS to associated contacts, clear send_to_webhook, then re-trigger quarterly_inspection_trigger_workflow
+// send_to_webhook = true (after the 5 s delay):
+// [SMS disabled], clear send_to_webhook, clear quarterly_inspection_trigger_workflow,
+// wait 1 minute, then set it to "YES - <timestamp>" so the HubSpot workflow re-enrolls
 async function handleSendToWebhook(event) {
   const { objectTypeId, objectId: trailerId } = event;
 
   // 1. One-time user + SMS to every associated contact
-  try {
-    await handleAssociatedContactsChange(event);
-  } catch (err) {
-    console.error(`send_to_webhook: SMS step failed for trailer ${trailerId}:`, err.message);
-  }
+  // Disabled while testing the quarterly workflow re-enrollment (no SMS to contacts)
+  // try {
+  //   await handleAssociatedContactsChange(event);
+  // } catch (err) {
+  //   console.error(`send_to_webhook: SMS step failed for trailer ${trailerId}:`, err.message);
+  // }
+  console.log(`send_to_webhook: SMS step disabled for testing (trailer ${trailerId})`);
 
   // 2. Clear send_to_webhook
   console.log(`Clearing send_to_webhook on trailer ${trailerId}`);
   await updateCustomObjectRecord(objectTypeId, trailerId, { send_to_webhook: '' });
   console.log(`Trailer ${trailerId} send_to_webhook cleared`);
 
-  // 3. Clear quarterly_inspection_trigger_workflow, wait 2 s, set it to true
+  // 3. Clear quarterly_inspection_trigger_workflow
   console.log(`Clearing quarterly_inspection_trigger_workflow on trailer ${trailerId}`);
   await updateCustomObjectRecord(objectTypeId, trailerId, { quarterly_inspection_trigger_workflow: '' });
   console.log(`Trailer ${trailerId} quarterly_inspection_trigger_workflow cleared; waiting ${QUARTERLY_TRIGGER_DELAY_MS / 1000}s`);
 
-  await sleep(QUARTERLY_TRIGGER_DELAY_MS);
-
-  await updateCustomObjectRecord(objectTypeId, trailerId, { quarterly_inspection_trigger_workflow: 'true' });
-  console.log(`Trailer ${trailerId} quarterly_inspection_trigger_workflow set to true`);
+  // 4. After 1 minute, set it to "YES - <timestamp>". The wait is outside the queue so other events aren't held up.
+  setTimeout(() => {
+    enqueue(`quarterly_inspection_trigger_workflow set (object ${trailerId})`, async () => {
+      const value = `YES - ${new Date().toISOString()}`;
+      await updateCustomObjectRecord(objectTypeId, trailerId, { quarterly_inspection_trigger_workflow: value });
+      console.log(`Trailer ${trailerId} quarterly_inspection_trigger_workflow set to "${value}"`);
+    });
+  }, QUARTERLY_TRIGGER_DELAY_MS);
 }
 
 // HubSpot can fire object.creation and object.propertyChange in the same second
