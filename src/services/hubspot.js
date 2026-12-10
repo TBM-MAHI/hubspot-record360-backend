@@ -67,3 +67,23 @@ export async function updateContact(contactId, properties) {
   }
   return body;
 }
+
+// PATCH custom object record properties (e.g. a Trailer)
+export async function updateCustomObjectRecord(objectTypeId, objectId, properties) {
+  const token = process.env.HUBSPOT_ACCESS_TOKEN;
+  if (!token) throw new Error('HUBSPOT_ACCESS_TOKEN is not set');
+
+  const res = await fetch(`${HUBSPOT_BASE_URL}/crm/v3/objects/${objectTypeId}/${objectId}`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ properties }),
+  });
+  const body = await res.json().catch(() => null);
+
+  if (!res.ok) {
+    const err = new Error(`HubSpot PATCH ${objectTypeId}/${objectId} failed: ${res.status} ${JSON.stringify(body)}`);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
+}

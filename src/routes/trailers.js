@@ -1,5 +1,11 @@
 import { Router } from 'express';
-import { getCustomObjectRecord, getAssociatedContactIds, getContact, updateContact } from '../services/hubspot.js';
+import {
+  getCustomObjectRecord,
+  getAssociatedContactIds,
+  getContact,
+  updateContact,
+  updateCustomObjectRecord,
+} from '../services/hubspot.js';
 import {
   createUnit,
   createOneTimeUser,
@@ -186,6 +192,38 @@ async function handleReeferHoursChange(event) {
   console.log(`Record360 unit ${trailerNumber} hours_decimal updated successfully to ${hours}`);
 }
 
+const SEND_TO_WEBHOOK_DELAY_MS = 5_000;
+const QUARTERLY_TRIGGER_DELAY_MS = 5_000;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// send_to_webhook = true (after the 60 s delay):
+// SMS to associated contacts, clear send_to_webhook, then re-trigger quarterly_inspection_trigger_workflow
+async function handleSendToWebhook(event) {
+  const { objectTypeId, objectId: trailerId } = event;
+
+  // 1. One-time user + SMS to every associated contact
+  try {
+    await handleAssociatedContactsChange(event);
+  } catch (err) {
+    console.error(`send_to_webhook: SMS step failed for trailer ${trailerId}:`, err.message);
+  }
+
+  // 2. Clear send_to_webhook
+  console.log(`Clearing send_to_webhook on trailer ${trailerId}`);
+  await updateCustomObjectRecord(objectTypeId, trailerId, { send_to_webhook: '' });
+  console.log(`Trailer ${trailerId} send_to_webhook cleared`);
+
+  // 3. Clear quarterly_inspection_trigger_workflow, wait 2 s, set it to true
+  console.log(`Clearing quarterly_inspection_trigger_workflow on trailer ${trailerId}`);
+  await updateCustomObjectRecord(objectTypeId, trailerId, { quarterly_inspection_trigger_workflow: '' });
+  console.log(`Trailer ${trailerId} quarterly_inspection_trigger_workflow cleared; waiting ${QUARTERLY_TRIGGER_DELAY_MS / 1000}s`);
+
+  await sleep(QUARTERLY_TRIGGER_DELAY_MS);
+
+  await updateCustomObjectRecord(objectTypeId, trailerId, { quarterly_inspection_trigger_workflow: 'true' });
+  console.log(`Trailer ${trailerId} quarterly_inspection_trigger_workflow set to true`);
+}
+
 // HubSpot can fire object.creation and object.propertyChange in the same second
 // (in one batch or as separate requests). Run jobs one at a time, with a short
 // gap between them, so they never overlap.
@@ -239,6 +277,16 @@ router.post('/', (req, res) => {
         enqueue(`resend_sms_link (event ${event.eventId}, object ${event.objectId})`, () =>
           handleAssociatedContactsChange(event)
         );
+      } else if (event.propertyName === 'send_to_webhook') {
+        if (String(event.propertyValue).toLowerCase() !== 'true') {
+          console.log(`Ignoring event ${event.eventId}: send_to_webhook=${event.propertyValue}`);
+          continue;
+        }
+        // Wait 60 s before doing anything. The wait happens outside the queue so other events aren't held up.
+        console.log(`send_to_webhook=true on trailer ${event.objectId}; waiting ${SEND_TO_WEBHOOK_DELAY_MS / 1000}s before processing`);
+        setTimeout(() => {
+          enqueue(`send_to_webhook (event ${event.eventId}, object ${event.objectId})`, () => handleSendToWebhook(event));
+        }, SEND_TO_WEBHOOK_DELAY_MS);
       } else if (event.propertyName === 'reefer_hours') {
         enqueue(`reefer_hours change (event ${event.eventId}, object ${event.objectId})`, () =>
           handleReeferHoursChange(event)
