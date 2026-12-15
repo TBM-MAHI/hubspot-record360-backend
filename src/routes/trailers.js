@@ -196,19 +196,17 @@ const SEND_TO_WEBHOOK_DELAY_MS = 5_000;
 const QUARTERLY_TRIGGER_DELAY_MS = 60_000;
 
 // send_to_webhook = true (after the 5 s delay):
-// [SMS disabled], clear send_to_webhook, clear quarterly_inspection_trigger_workflow,
+// SMS to associated contacts, clear send_to_webhook, clear quarterly_inspection_trigger_workflow,
 // wait 1 minute, then set it to "YES - <timestamp>" so the HubSpot workflow re-enrolls
 async function handleSendToWebhook(event) {
   const { objectTypeId, objectId: trailerId } = event;
 
   // 1. One-time user + SMS to every associated contact
-  // Disabled while testing the quarterly workflow re-enrollment (no SMS to contacts)
-  // try {
-  //   await handleAssociatedContactsChange(event);
-  // } catch (err) {
-  //   console.error(`send_to_webhook: SMS step failed for trailer ${trailerId}:`, err.message);
-  // }
-  console.log(`send_to_webhook: SMS step disabled for testing (trailer ${trailerId})`);
+  try {
+    await handleAssociatedContactsChange(event);
+  } catch (err) {
+    console.error(`send_to_webhook: SMS step failed for trailer ${trailerId}:`, err.message);
+  }
 
   // 2. Clear send_to_webhook
   console.log(`Clearing send_to_webhook on trailer ${trailerId}`);

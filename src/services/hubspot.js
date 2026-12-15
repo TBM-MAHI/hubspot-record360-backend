@@ -87,3 +87,51 @@ export async function updateCustomObjectRecord(objectTypeId, objectId, propertie
   }
   return body;
 }
+
+// POST search: find custom object records where trailer_number equals the given value
+export async function searchTrailerByNumber(objectTypeId, trailerNumber, properties = ['trailer_number']) {
+  const token = process.env.HUBSPOT_ACCESS_TOKEN;
+  if (!token) throw new Error('HUBSPOT_ACCESS_TOKEN is not set');
+
+  const res = await fetch(`${HUBSPOT_BASE_URL}/crm/v3/objects/${objectTypeId}/search`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      filterGroups: [{ filters: [{ propertyName: 'trailer_number', operator: 'EQ', value: trailerNumber }] }],
+      properties,
+      limit: 10,
+    }),
+  });
+  const body = await res.json().catch(() => null);
+
+  if (!res.ok) {
+    const err = new Error(`HubSpot search ${objectTypeId} failed: ${res.status} ${JSON.stringify(body)}`);
+    err.status = res.status;
+    throw err;
+  }
+  return body; // { total, results: [{ id, properties }] }
+}
+
+// POST search: find contacts whose email equals the given value
+export async function searchContactByEmail(email, properties = ['email', 'firstname', 'lastname']) {
+  const token = process.env.HUBSPOT_ACCESS_TOKEN;
+  if (!token) throw new Error('HUBSPOT_ACCESS_TOKEN is not set');
+
+  const res = await fetch(`${HUBSPOT_BASE_URL}/crm/v3/objects/contacts/search`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      filterGroups: [{ filters: [{ propertyName: 'email', operator: 'EQ', value: email }] }],
+      properties,
+      limit: 1,
+    }),
+  });
+  const body = await res.json().catch(() => null);
+
+  if (!res.ok) {
+    const err = new Error(`HubSpot contact search failed: ${res.status} ${JSON.stringify(body)}`);
+    err.status = res.status;
+    throw err;
+  }
+  return body; // { total, results: [{ id, properties }] }
+}
