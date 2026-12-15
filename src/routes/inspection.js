@@ -5,6 +5,22 @@ const router = Router();
 
 const TRAILER_OBJECT_TYPE_ID = '2-63928455';
 
+// inspection_creation_time is a HubSpot date-only property: it must be a plain date (YYYY-MM-DD).
+// The calendar day is taken in this time zone (e.g. 'America/Chicago'); 'UTC' keeps Record360's UTC day.
+const INSPECTION_DATE_TIMEZONE = 'UTC';
+
+// "2026-09-25T18:14:30.273Z" -> "2026-09-25"
+function toHubSpotDate(isoDateTime) {
+  const d = new Date(isoDateTime);
+  if (Number.isNaN(d.getTime())) return undefined;
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: INSPECTION_DATE_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+}
+
 // Record360 inspection -> HubSpot Trailer properties.
 // Only values present in the webhook are sent, so a missing field never wipes a HubSpot value.
 function mapInspectionToTrailer(inspection) {
@@ -14,7 +30,7 @@ function mapInspectionToTrailer(inspection) {
     current_location_city_st: inspection.location?.name,
     department__inspection: inspection.department?.name,
     inspection_type: inspection.workflow?.name,
-    inspection_creation_time: inspection.created_at,
+    inspection_creation_time: inspection.created_at ? toHubSpotDate(inspection.created_at) : undefined,
   };
 
   const out = {};
